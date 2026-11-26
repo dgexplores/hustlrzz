@@ -15,6 +15,7 @@ import type { Question } from "@/lib/types";
 interface FlowResult {
   workflow_id: string;
   questions: Question[];
+  market_scenarios?: Array<{ question: string; role: string; round: string; level: string; source: string; reviewed_on: string }>;
   answers: { question?: string; answer?: string; tags?: string[] }[];
   company_match: {
     matched_skills: string[];
@@ -130,7 +131,7 @@ export function PreparePanel({ onDone }: { onDone?: (r: FlowResult) => void }) {
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
       <section className="motion-enter print-hide max-w-3xl pb-2">
         <h1 className="text-4xl font-semibold leading-[1.08] tracking-[-0.04em] md:text-5xl">Prepare for the role you want.</h1>
-        <p className="mt-4 text-base leading-7 text-muted-foreground">Add your experience and target role. Hustlrzz will create a focused question pack and research the company when requested.</p>
+        <p className="mt-4 text-base leading-7 text-muted-foreground">Add your experience and target role to build a practice pack. Questions can include workplace scenarios drawn from current hiring research, with optional company research.</p>
       </section>
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-6 items-start">
       <Card className="motion-enter motion-enter-delay-1 print-hide overflow-hidden border-foreground/25">
@@ -381,6 +382,26 @@ export function PreparePanel({ onDone }: { onDone?: (r: FlowResult) => void }) {
               {result.company_research.sources.length > 0 && (
                 <details className="rounded-lg border p-3"><summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">View research sources ({result.company_research.sources.length})</summary><div className="mt-3 space-y-2">{result.company_research.sources.map((source) => <a key={source.id} href={source.url} target="_blank" rel="noreferrer" className="flex items-start justify-between gap-3 rounded-md p-2 text-sm hover:bg-accent"><span><span className="font-semibold text-primary">{source.id}</span> · {source.title}<span className="mt-0.5 block text-xs text-muted-foreground">{source.domain}{source.published_at ? ` · ${source.published_at}` : ""}</span></span><ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0" /></a>)}</div></details>
               )}
+            </div>
+          )}
+          {result && (
+            <div className="space-y-3">
+              <h3 className="text-sm font-semibold">Pack coverage</h3>
+              <ul className="flex flex-wrap gap-2 text-xs">
+                {Array.from(new Set(result.questions.map((question) => question.type).filter(Boolean))).map((type) => (
+                  <li key={type} className="rounded-md border px-2.5 py-1 capitalize">{type.replace(/-/g, " ")} · {result.questions.filter((question) => question.type === type).length}</li>
+                ))}
+              </ul>
+              {(result.market_scenarios?.length ?? 0) > 0 && <details className="rounded-lg border p-3">
+                <summary className="min-h-10 cursor-pointer text-sm font-semibold">Market scenarios used as references</summary>
+                <ul className="space-y-3">
+                  {result.market_scenarios?.map((scenario) => <li key={scenario.question} className="space-y-1 border-t pt-3 text-sm">
+                    <p>{scenario.question}</p>
+                    <p className="text-xs text-muted-foreground">{scenario.role} · {scenario.round.replace(/_/g, " ")} · {scenario.level}</p>
+                    <p className="text-xs text-muted-foreground">Reviewed {scenario.reviewed_on} · <a className="underline" href={scenario.source} target="_blank" rel="noreferrer">Hiring research</a></p>
+                  </li>)}
+                </ul>
+              </details>}
             </div>
           )}
           {result && (

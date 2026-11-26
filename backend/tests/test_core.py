@@ -190,6 +190,29 @@ def test_judge_question_context_uses_prepared_questions(monkeypatch):
     assert "Describe a FastAPI service you built." in seen["user"]
 
 
+def test_judge_accepts_only_verbatim_candidate_evidence(monkeypatch):
+    from backend.agents import interviewer
+
+    def fake_judge(system, user):
+        return {
+            "scores": {"depth": 70, "communication": 75, "structure": 60},
+            "score_evidence": {
+                "depth": {"turn_index": 1, "quote": "measured p95 latency", "note": "Names a metric."},
+                "communication": {"turn_index": 1, "quote": "invented answer"},
+                "structure": {"turn_index": 0, "quote": "How did you measure the change?"},
+            },
+        }
+
+    monkeypatch.setattr(interviewer.provider, "chat_json_strict", fake_judge)
+    report = interviewer.judge_report([], [
+        {"from": "interviewer", "text": "How did you measure the change?"},
+        {"from": "candidate", "text": "I measured p95 latency before and after."},
+    ], "", "", round_type="technical")
+    assert report["round_type"] == "technical"
+    assert list(report["score_evidence"]) == ["depth"]
+    assert report["score_evidence"]["depth"]["question"] == "How did you measure the change?"
+
+
 def test_extract_docx_resume_text_without_extra_dependency():
     from backend.app import _extract_resume_text
 

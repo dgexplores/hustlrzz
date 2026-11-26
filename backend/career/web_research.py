@@ -110,9 +110,10 @@ def search_company_web(company_name: str, job_title: str = "", max_results: int 
 
 
 def search_industry_questions(job_title: str, max_results: int = 5) -> list[dict]:
+    year = datetime.now(timezone.utc).year
     queries = [
+        (f"{job_title} {year} hiring skills practical interview assessment", "recent_hiring"),
         (f"{job_title} interview questions", "questions"),
-        (f"{job_title} common interview questions and answers", "questions"),
         (f"{job_title} behavioral interview questions", "behavioral"),
         (f"{job_title} technical interview questions", "technical"),
     ]

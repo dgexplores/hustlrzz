@@ -76,6 +76,15 @@ export function buildInterviewReportMarkdown(report: unknown, meta?: ReportMeta)
     lines.push(section("Scores", "_No scores returned._"), "");
   }
 
+  const evidenceRows = Object.entries(asDict(data.score_evidence)).flatMap(([label, value]) => {
+    const evidence = asDict(value);
+    const quote = asString(evidence.quote);
+    if (!quote) return [];
+    return [`### ${label.replace(/_/g, " ")}`, "", `> ${quote.replace(/\n/g, "\n> ")}`, "",
+      asString(evidence.note), asString(evidence.retry_focus), ""];
+  });
+  if (evidenceRows.length) lines.push("## Score evidence", "", ...evidenceRows);
+
   lines.push(section("Strengths", bulletList(asStringList(data.strengths))), "");
   lines.push(section("Improvements", bulletList(asStringList(data.improvements))), "");
 

@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from backend import config, db as dbc
 from backend.ai import keyring, provider
+from backend.agents.interview_rounds import InterviewRound, ROUNDS
 from backend.career import analysis, company_profiles
 from backend.career import intelligence as company_intel
 from backend.rag import service as rag
@@ -1526,6 +1527,29 @@ class InterviewStart(BaseModel):
     # T11 intensity: Literal → invalid values are a 422. Default "standard"
     # preserves pre-T11 behaviour exactly (golden prompt test).
     intensity: Literal["easy", "standard", "hard"] = "standard"
+    round_type: InterviewRound = "mixed"
+
+
+class InterviewRetry(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    original_answer: str = Field(min_length=1, max_length=12000)
+    revised_answer: str = Field(min_length=1, max_length=12000)
+    focus: str = Field(default="", max_length=300)
+    round_type: InterviewRound = "mixed"
+
+
+@router.post("/interviews/retry")
+async def interview_retry(payload: InterviewRetry, user: dict = Depends(rate_limited("coaching", config.RATE_COACHING_PER_MIN, 60))):
+    try:
+        data = await asyncio.wait_for(
+            asyncio.to_thread(compare_interview_retry, **payload.model_dump()),
+            timeout=config.AI_REQUEST_TIMEOUT_SECONDS,
+        )
+    except (TimeoutError, provider.ProviderError):
+        raise HTTPException(status_code=503, detail="Answer comparison is temporarily unavailable. Try again.") from None
+    if not data:
+        raise HTTPException(status_code=502, detail="The coach could not compare these answers. Try again.")
+    return {"data": data}
 
 
 def _fallback_interview_report() -> dict:
@@ -1535,7 +1559,6 @@ def _fallback_interview_report() -> dict:
         "improvements": ["Review the saved transcript and retry scoring from a future session."],
         "summary": "Your interview transcript was saved, but detailed AI scoring is temporarily unavailable.",
         "verdict": "Session captured successfully; scoring can be retried when the provider is available.",
-        "hiring_manager": {"decision": "lean-no-hire", "confidence": "low", "risk": "Insufficient signal to assess hiring risk.", "bar_raiser_notes": "Complete a full interview with concrete examples and measurable outcomes."},
     }
 
 
@@ -1560,6 +1583,7 @@ async def start_interview(payload: InterviewStart, user: dict = Depends(rate_lim
     # T11: intensity rides registry state (not the WS URL) so the prompt is
     # rebuilt from session state on connect and nothing leaks via query logs.
     sess.state["intensity"] = payload.intensity
+    sess.state["round_type"] = payload.round_type
     # Token is returned in the JSON body only — never in the WS URL, where it
     # would leak through access logs, proxies, and browser referrers. The
     # client sends it as the first WebSocket message instead.
@@ -1643,6 +1667,7 @@ async def interview_ws(
     resume_text = workflow_record.get("resume_text") or ""
     job_description = workflow_record.get("job_description") or ""
     stored_match = workflow_record.get("match") if isinstance(workflow_record.get("match"), dict) else {}
+    round_type = sess.state.get("round_type", "mixed")
     persona_val = persona or (sess.state.get("persona", "maya") if sess else "maya")
     system = build_interviewer_system(
         workflow_record.get("company") or "the target company",
@@ -1652,6 +1677,7 @@ async def interview_ws(
         company_context=stored_match.get("company_research") if isinstance(stored_match, dict) else None,
         persona=persona_val,
         intensity=intensity,
+        round_type=round_type,
     )
     # Memory: bias live probing toward previously weak areas
     try:
@@ -1666,8 +1692,8 @@ async def interview_ws(
     end_presence: dict = {}
 
     try:
-        opener_text = questions[0].get("question") if questions else ""
-        opener = {"question": opener_text or "Tell me about yourself.", "message": ""}
+        opener_text = questions[0].get("question") if round_type == "mixed" and questions else ""
+        opener = {"question": opener_text or ROUNDS[round_type][0], "message": ""}
         transcript.append({"from": "interviewer", "text": opener["question"]})
         await websocket.send_json({"type": "question", "data": opener})
         while True:
@@ -1683,7 +1709,9 @@ async def interview_ws(
                 retrieval_context = ""
                 if rag.is_ready():
                     try:
-                        chunks = await rag.retrieve(user_id=user_id, query=text, top_k=3)
+                        chunks = await asyncio.wait_for(
+                            rag.retrieve(user_id=user_id, query=text, top_k=3), timeout=3
+                        )
                         retrieval_context = rag.format_context(chunks, max_chars=3500)
                     except Exception:
                         # A coaching session should continue if retrieval is slow
@@ -1725,7 +1753,7 @@ async def interview_ws(
         if transcript:
             try:
                 report = await asyncio.wait_for(asyncio.to_thread(
-                    judge_report, questions, transcript, resume_text, job_description, presence_metrics=end_presence
+                    judge_report, questions, transcript, resume_text, job_description, presence_metrics=end_presence, round_type=round_type
                 ), timeout=config.AI_REQUEST_TIMEOUT_SECONDS)
             except (asyncio.TimeoutError, TimeoutError, Exception) as exc:
                 log.warning("judge failed: %s", exc)
@@ -1749,18 +1777,6 @@ async def interview_ws(
                 )
             except Exception as exc:
                 log.warning("persist interview failed: %s", exc)
-        if report and rag.is_ready():
-            try:
-                await rag.ingest_document(
-                    user_id=user_id,
-                    title="Interview coaching report",
-                    source_type="session_report",
-                    content=json.dumps(report, ensure_ascii=False),
-                )
-            except Exception:
-                # History persistence is already complete; RAG enrichment should
-                # not affect the completed interview result.
-                pass
         if report:
             try:
                 await websocket.send_json({"type": "report", "data": report})
@@ -1771,9 +1787,28 @@ async def interview_ws(
         except Exception:
             pass
         await registry.delete("hustlrzz", user_id, session_id)
+        if report and rag.is_ready():
+            indexed_report = {
+                **report,
+                "score_evidence": {
+                    area: {key: value for key, value in evidence.items() if key != "original_answer"}
+                    for area, evidence in report.get("score_evidence", {}).items()
+                },
+            }
+            try:
+                await rag.ingest_document(
+                    user_id=user_id,
+                    title="Interview coaching report",
+                    source_type="session_report",
+                    content=json.dumps(indexed_report, ensure_ascii=False),
+                )
+            except Exception:
+                # History persistence is already complete; RAG enrichment should
+                # not affect the completed interview result.
+                pass
 
 
-from backend.agents.interviewer import build_interviewer_system, interviewer_turn, judge_report  # noqa: E402
+from backend.agents.interviewer import build_interviewer_system, compare_interview_retry, interviewer_turn, judge_report  # noqa: E402
 from backend.assessment import service as assessment_service  # noqa: E402
 
 app.include_router(router)

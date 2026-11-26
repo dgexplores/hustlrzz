@@ -304,6 +304,43 @@ def test_live_interview_uses_prepared_questions(client, monkeypatch):
     assert saved and saved[0]["transcript"][0]["text"].startswith("Explain CAP")
 
 
+def test_selected_round_drives_opener_and_retry_comparison(client, monkeypatch):
+    c, store, captured = client
+    store["workflows"].append({
+        "workflow_id": "wf-design", "user_id": USER["uid"],
+        "questions": [{"question": "Tell me about a conflict."}], "match": {},
+    })
+    assert c.post("/interviews/start", json={"workflow_id": "wf-design", "round_type": "unknown"}).status_code == 422
+    data = c.post("/interviews/start", json={
+        "workflow_id": "wf-design", "round_type": "system_design",
+    }).json()["data"]
+    with c.websocket_connect(f"/ws/{data['session_id']}{data['websocket_parameter']}") as ws:
+        ws.send_json({"type": "auth", "token": data["ws_token"]})
+        opener = ws.receive_json()["data"]["question"]
+        assert "clarify before proposing a design" in opener
+        ws.send_json({"type": "message", "text": "I would clarify the latency budget."})
+        assert ws.receive_json()["type"] == "message"
+        ws.send_json({"type": "end"})
+        report = ws.receive_json()
+        assert report["type"] == "report"
+        assert report["data"]["round_type"] == "system_design"
+    assert any("ROUND: system_design" in prompt for prompt in captured["judge"])
+
+    def compare_mock(system, user):
+        assert "latency budget" in user
+        assert "observability" in user
+        return {"improvement": "Sets a concrete latency target.", "gap": "Explain the load profile."}
+
+    monkeypatch.setattr("backend.agents.interviewer.provider.chat_json_strict", compare_mock)
+    result = c.post("/interviews/retry", json={
+        "question": opener, "original_answer": "I would clarify the latency budget.",
+        "revised_answer": "I would target 200 milliseconds at p95.",
+        "round_type": "system_design",
+    })
+    assert result.status_code == 200
+    assert result.json()["data"]["improvement"] == "Sets a concrete latency target."
+
+
 def test_websocket_rejects_bad_token(client):
     c, store, _ = client
     store["workflows"].append({

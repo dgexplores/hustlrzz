@@ -49,7 +49,7 @@ export function CameraPanel({ compact = false }: { compact?: boolean }) {
 
   if (compact) {
     return (
-      <div className={`relative h-full w-full overflow-hidden rounded-2xl border bg-secondary ${auraClass(aura)}`}>
+      <div className={`relative h-full w-full overflow-hidden rounded-2xl border bg-secondary ${live && ready ? auraClass(aura) : ""}`}>
         <video ref={videoRef} autoPlay playsInline muted className="absolute inset-0 h-full w-full object-cover" />
         <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
         {status === "off" && (
@@ -71,11 +71,18 @@ export function CameraPanel({ compact = false }: { compact?: boolean }) {
             <Loader2 className="h-3 w-3 animate-spin" /> presence starting…
           </span>
         )}
-        <div className="absolute right-1.5 top-1.5 flex gap-1 rounded-lg bg-background/70 p-1 backdrop-blur-md">
-          <PresenceDot good={postureGood} label="Posture" />
-          <PresenceDot good={eyeContact} label="Gaze" />
-          <PresenceDot good={handVisible} label="Hands" invert />
-        </div>
+        {camOn && (
+          <button type="button" onClick={() => setCamOn(false)} className="absolute bottom-2 left-2 flex min-h-11 items-center gap-1.5 rounded-md bg-background/90 px-2 text-xs font-medium text-foreground hover:bg-background">
+            <CameraOff className="size-4" /> Turn off camera
+          </button>
+        )}
+        {live && ready && (
+          <div className="absolute right-1.5 top-1.5 flex gap-1 rounded-lg bg-background/70 p-1 backdrop-blur-md">
+            <PresenceDot good={postureGood} label="Posture" />
+            <PresenceDot good={eyeContact} label="Gaze" />
+            <PresenceDot good={handVisible} label="Hands" invert />
+          </div>
+        )}
       </div>
     );
   }

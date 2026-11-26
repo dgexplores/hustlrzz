@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+from backend.career.hiring_scenarios import hiring_scenario_guidance
 from backend.ai import grounding, provider
 
 JD_MATCH_SYSTEM = (
@@ -101,6 +102,7 @@ def generate_questions(
     style_note = f"{profile.get('style', '')} | focus: {profile.get('focus', 'inferred from JD')}"
     user = (
         f"Company: {company_name or 'unknown'}. Interview style: {style_note}\n\n"
+        f"{hiring_scenario_guidance(job_description)}\n"
         f"Generate exactly {num_questions} questions.\n"
         "Spread ~40% technical/hard skills from the JD, ~30% project depth from the "
         f"resume, ~20% behavioral/culture, ~10% reverse-question.\n\nQuestion schema: {QUESTION_SCHEMA}"

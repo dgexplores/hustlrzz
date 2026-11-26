@@ -14,6 +14,7 @@ def test_job_description_reaches_question_and_topup_calls(monkeypatch, question_
         if system == preparation.QUESTION_SYSTEM:
             prompts.append(user)
             assert job_description in user
+            assert "2026 market practice scenarios" in user
             question = {'question': 'How would you enforce tenant isolation?', 'type': 'technical'}
             return {'questions': [question], 'match': {'overall_match_percent': 75, 'summary': 'Relevant Python evidence.'}}
         return [{'question': 'How would you enforce tenant isolation?', 'answer': 'Scope every query to the authenticated tenant.'}]
@@ -31,3 +32,11 @@ def test_job_description_reaches_question_and_topup_calls(monkeypatch, question_
     assert result['success']
     assert len(result['questions']) == question_count
     assert len(prompts) == question_count
+
+def test_hiring_scenarios_follow_the_role():
+    from backend.career.hiring_scenarios import hiring_scenario_guidance
+
+    assert "AI-assisted change" in hiring_scenario_guidance("Senior Backend Engineer")
+    assert "dashboard metric" in hiring_scenario_guidance("Data Analyst")
+    assert "quality guardrail" in hiring_scenario_guidance("Product Manager")
+    assert "AI-assisted change" not in hiring_scenario_guidance("Accountant")

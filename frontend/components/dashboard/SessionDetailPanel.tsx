@@ -9,6 +9,7 @@ import { buildInterviewReportMarkdown } from "@/lib/reportMarkdown";
 import { isCompleteReport, sessionDetailMeta, sessionExportBase } from "@/lib/sessionDetail";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ScoreEvidence } from "@/components/interview/ScoreEvidence";
 import { FeedbackStars } from "@/components/interview/FeedbackStars";
 import {
   AlertCircle, ArrowRight, Download, FileText, Loader2, MessageSquareText,
@@ -183,6 +184,9 @@ export function SessionDetailPanel() {
                           <div className="h-2 overflow-hidden rounded-full bg-secondary">
                             <div className="h-full rounded-full bg-primary" style={{ width: `${Math.max(0, Math.min(score, 100))}%` }} />
                           </div>
+                          {reportData.score_evidence?.[label] && (
+                            <ScoreEvidence evidence={reportData.score_evidence[label]} round={reportData.round_type} />
+                          )}
                         </div>
                       );
                     })

@@ -324,6 +324,8 @@ def test_interviewer_pacing_wrap_hint():
 
     assert "wrapping up" in _pacing_hint(elapsed_seconds=26 * 60, duration_minutes=30)
     assert _pacing_hint(elapsed_seconds=60, duration_minutes=30) == ""
+    assert _pacing_hint(elapsed_seconds=0, duration_minutes=5) == ""
+    assert "wrapping up" in _pacing_hint(elapsed_seconds=4 * 60, duration_minutes=5)
 
 
 def test_judge_report_grounds_on_resume_and_jd(monkeypatch):
