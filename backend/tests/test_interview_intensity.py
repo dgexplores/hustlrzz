@@ -177,9 +177,8 @@ def test_intensity_defaults_to_standard_and_persists(client):
     data, systems = _run_interview(client, {"workflow_id": workflow_id, "duration": 15})
 
     state = _registry_state(data["session_id"])
-    # Registry entry is deleted after the WS closes; instead assert the
-    # default was validated into state before connect via a fresh start.
-    assert state is None
+    # Keep the finished report briefly so a dropped connection can recover it.
+    assert state is not None and "report" in state.state
 
     started = c.post("/interviews/start", json={"workflow_id": workflow_id, "duration": 15})
     assert started.status_code == 200

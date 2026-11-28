@@ -379,3 +379,103 @@ def test_websocket_rejects_double_connection(client):
             with c.websocket_connect(ws_path) as second:
                 second.send_json({"type": "auth", "token": token})
                 second.receive_json(timeout=2)
+
+
+def test_interview_reconnect_restores_turns_and_keeps_one_report(client, monkeypatch):
+    c, store, _ = client
+    workflow_id = "wf-reconnect"
+    store["workflows"].append({
+        "workflow_id": workflow_id, "user_id": USER["uid"],
+        "questions": [{"question": "Explain CAP theorem."}],
+    })
+    initial = c.post("/interviews/start", json={"workflow_id": workflow_id}).json()["data"]
+    session_id = initial["session_id"]
+    resume_path = f"/interviews/{session_id}/resume"
+
+    with c.websocket_connect(f"/ws/{session_id}{initial['websocket_parameter']}") as ws:
+        ws.send_json({"type": "auth", "token": initial["ws_token"]})
+        assert ws.receive_json()["type"] == "question"
+        assert c.post(resume_path).status_code == 409
+        ws.send_json({"type": "message", "text": "Consistency and availability trade off during a partition."})
+        assert ws.receive_json()["type"] == "message"
+
+    assert not store["interview_sessions"]
+    app.dependency_overrides[get_user] = lambda: {**USER, "uid": "other-user"}
+    try:
+        assert c.post(resume_path).status_code == 404
+    finally:
+        app.dependency_overrides[get_user] = lambda: USER
+
+    resumed = c.post(resume_path)
+    assert resumed.status_code == 200, resumed.text
+    data = resumed.json()["data"]
+    assert data["ws_token"] != initial["ws_token"]
+    with c.websocket_connect(f"/ws/{session_id}{data['websocket_parameter']}") as ws:
+        ws.send_json({"type": "auth", "token": data["ws_token"]})
+        snapshot = ws.receive_json()
+        assert snapshot["type"] == "resumed"
+        assert [turn["from"] for turn in snapshot["data"]["transcript"]] == ["interviewer", "candidate", "interviewer"]
+        assert "partition" in snapshot["data"]["transcript"][1]["text"]
+        ws.send_json({"type": "end"})
+        report = ws.receive_json()["data"]
+        assert report["saved_to_history"] is True
+        assert report["activity"]["answers_accepted"] == 1
+        assert report["activity"]["reconnections"] == 1
+        assert report["activity"]["knowledge_unavailable"] == 1
+
+    assert c.post(resume_path).json()["data"]["report"] == report
+    assert len(store["interview_sessions"]) == 1
+
+
+def test_knowledge_status_requires_reachable_storage(client, monkeypatch):
+    c, _, _ = client
+    monkeypatch.setattr("backend.app.rag.is_ready", lambda: True)
+    monkeypatch.setattr("backend.app.dbc.check_connectivity", lambda: False)
+    assert c.get("/knowledge/status").json()["data"] == {"available": False}
+    monkeypatch.setattr("backend.app.dbc.check_connectivity", lambda: True)
+    assert c.get("/knowledge/status").json()["data"] == {"available": True}
+
+
+def test_debrief_tracks_retrieval_outcomes_and_history_failure(client, monkeypatch):
+    c, store, _ = client
+    workflow_id = "wf-knowledge-outcomes"
+    store["workflows"].append({
+        "workflow_id": workflow_id, "user_id": USER["uid"],
+        "questions": [{"question": "What evidence did you collect?"}],
+    })
+
+    from backend.rag.service import RetrievedChunk
+
+    async def retrieve(*, user_id, query, top_k):
+        assert user_id == USER["uid"]
+        if query == "source":
+            return [RetrievedChunk("Supporting evidence", "Practice notes", "notes", "doc", 0.9)]
+        if query == "empty":
+            return []
+        raise TimeoutError
+
+    async def ignore_index(**kwargs):
+        return {}
+
+    def fail_history(*args):
+        raise RuntimeError("Database unavailable")
+
+    monkeypatch.setattr("backend.app.rag.is_ready", lambda: True)
+    monkeypatch.setattr("backend.app.rag.retrieve", retrieve)
+    monkeypatch.setattr("backend.app.rag.ingest_document", ignore_index)
+    monkeypatch.setattr("backend.app.dbc.insert", fail_history)
+    initial = c.post("/interviews/start", json={"workflow_id": workflow_id}).json()["data"]
+    with c.websocket_connect(f"/ws/{initial['session_id']}{initial['websocket_parameter']}") as ws:
+        ws.send_json({"type": "auth", "token": initial["ws_token"]})
+        assert ws.receive_json()["type"] == "question"
+        for answer in ("source", "empty", "timeout"):
+            ws.send_json({"type": "message", "text": answer})
+            assert ws.receive_json()["type"] == "message"
+        ws.send_json({"type": "end"})
+        report = ws.receive_json()["data"]
+
+    assert report["saved_to_history"] is False
+    assert report["activity"]["answers_accepted"] == 3
+    assert report["activity"]["knowledge_used"] == 1
+    assert report["activity"]["knowledge_no_match"] == 1
+    assert report["activity"]["knowledge_unavailable"] == 1

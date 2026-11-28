@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/input";
 import { useAudio } from "@/hooks/useAudio";
+import { SessionActivity } from "@/components/interview/SessionActivity";
 import { ScoreEvidence } from "@/components/interview/ScoreEvidence";
 import { CameraPanel } from "@/components/interview/CameraPanel";
 import { FeedbackStars } from "@/components/interview/FeedbackStars";
@@ -29,6 +30,13 @@ const teardownWs = (ws: WebSocket | null) => {
   try { ws.close(); } catch {}
 };
 
+interface SessionConnection {
+  session_id: string;
+  websocket_parameter: string;
+  ws_token: string;
+}
+type ResumeResult = SessionConnection | { report: unknown };
+
 interface Turn { role: "candidate" | "interviewer"; text: string }
 interface WorkflowOption {
   workflow_id: string;
@@ -38,7 +46,7 @@ interface WorkflowOption {
   match?: { overall_match_percent?: number };
   created_at?: string;
 }
-type SessionPhase = "setup" | "connecting" | "live" | "ending" | "complete" | "interrupted";
+type SessionPhase = "setup" | "connecting" | "live" | "ending" | "complete" | "interrupted" | "reconnecting";
 type Intensity = "easy" | "standard" | "hard";
 
 const PERSONAS = {
@@ -190,7 +198,7 @@ export function InterviewPanel() {
     setElapsedSeconds(0);
     resetMetrics();
     try {
-      const response = await api<{ data: { session_id: string; websocket_parameter: string; ws_token: string } }>("/interviews/start", {
+      const response = await api<{ data: SessionConnection }>("/interviews/start", {
         method: "POST",
         body: JSON.stringify({ workflow_id: workflowId, duration, is_audio: audioMode && audioSupported, persona, intensity, round_type: round }),
       });
@@ -204,7 +212,39 @@ export function InterviewPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workflowId, duration, audioMode, audioSupported, persona, intensity, round, resetMetrics, stopMic]);
 
-  const connectWs = (sessionId: string, query: string, wsToken: string) => {
+  const finishReport = (data: unknown) => {
+    clearReplyTimeout();
+    pendingRef.current = false;
+    setAwaitingReply(false);
+    stopMic();
+    stopSpeaking();
+    reportRef.current = data;
+    setReport(data);
+    setPhase("complete");
+    trackEvent("interview_completed");
+  };
+
+  const resume = async () => {
+    if (!sessionId) return;
+    const generation = ++generationRef.current;
+    setPhase("reconnecting");
+    setSessionError(null);
+    try {
+      const { data } = await api<{ data: ResumeResult }>(`/interviews/${sessionId}/resume`, { method: "POST" });
+      if (generation !== generationRef.current) return;
+      if ("report" in data) {
+        finishReport(data.report);
+      } else {
+        connectWs(data.session_id, data.websocket_parameter, data.ws_token, turns.length);
+      }
+    } catch (error) {
+      if (generation !== generationRef.current) return;
+      setSessionError(error instanceof Error ? error.message : "Could not reconnect. Try again shortly.");
+      setPhase("interrupted");
+    }
+  };
+
+  const connectWs = (sessionId: string, query: string, wsToken: string, confirmedTurns = 0) => {
     const generation = ++generationRef.current;
     const previous = wsRef.current;
     if (previous) {
@@ -216,7 +256,7 @@ export function InterviewPanel() {
     const socket = new WebSocket(wsUrl(`/ws/${sessionId}${query}`, {}));
     wsRef.current = socket;
     setSessionId(sessionId);
-    waitForResponse(socket, "The interview could not connect. Start a new session to try again.");
+    waitForResponse(socket, "The interview could not connect. Try reconnecting.");
 
     let receivedQuestion = false;
     scoringRef.current = false;
@@ -231,11 +271,30 @@ export function InterviewPanel() {
       try {
         message = JSON.parse(event.data);
       } catch {
-        setSessionError("The interviewer sent an unreadable response. Restart this session.");
+        setSessionError("The interviewer sent an unreadable response. Try reconnecting.");
         socket.close();
         return;
       }
-      if (message.type === "question" || message.type === "message") {
+      if (message.type === "resumed" && Array.isArray(message.data?.transcript)) {
+        const transcript: Turn[] = message.data.transcript.map((turn: { from: Turn["role"]; text: string }) => ({
+          role: turn.from, text: turn.text,
+        }));
+        clearReplyTimeout();
+        pendingRef.current = false;
+        setAwaitingReply(false);
+        receivedQuestion = true;
+        setTurns(transcript);
+        if (typeof message.data.elapsed_seconds === "number") setElapsedSeconds(message.data.elapsed_seconds);
+        setPhase("live");
+        const answer = submittedRef.current;
+        submittedRef.current = "";
+        if (answer && transcript.length <= confirmedTurns) {
+          setInput((draft) => [answer, draft].filter(Boolean).join("\n").slice(0, 12000));
+          setSessionError("Your last answer was not received. Review the recovered draft and send it again.");
+        } else {
+          setSessionError(null);
+        }
+      } else if (message.type === "question" || message.type === "message") {
         const data = message.data || {};
         const text = data.message || data.question || "";
         clearReplyTimeout();
@@ -255,15 +314,7 @@ export function InterviewPanel() {
           if (audioMode && audioSupported) speak(text, PERSONAS[persona].rate);
         }
       } else if (message.type === "report") {
-        clearReplyTimeout();
-        pendingRef.current = false;
-        setAwaitingReply(false);
-        stopMic();
-        stopSpeaking();
-        reportRef.current = message.data;
-        setReport(message.data);
-        setPhase("complete");
-        trackEvent("interview_completed");
+        finishReport(message.data);
       } else if (message.type === "error") {
         clearReplyTimeout();
         pendingRef.current = false;
@@ -448,13 +499,13 @@ export function InterviewPanel() {
           </Card>
         </div>
       ) : phase === "complete" && report ? (
-        <ReportPanel report={report} metrics={metrics} onRestart={restart} sessionId={sessionId} />
-      ) : phase === "interrupted" ? (
+        <ReportPanel report={report} turns={turns} metrics={metrics} onRestart={restart} sessionId={sessionId} />
+      ) : phase === "interrupted" || phase === "reconnecting" ? (
         <Card className="mx-auto max-w-xl text-center">
           <CardContent className="space-y-4 py-10">
             <WifiOff className="mx-auto h-8 w-8 text-destructive" />
             <h2 className="text-xl font-semibold">The live connection dropped.</h2>
-            <p className="text-sm leading-6 text-muted-foreground">Export your transcript and any unsent draft before starting a new session. Your prepared pack stays selected.</p>
+            <p className="text-sm leading-6 text-muted-foreground">Reconnect to continue the same interview. You can also export your transcript and draft before starting over.</p>
             <div className="flex flex-wrap justify-center gap-2 pt-2">
               {(turns.length > 0 || input.trim()) && (
                 <Button variant="outline" onClick={() => downloadMarkdown("hustlrzz-interview-transcript.md", [
@@ -464,8 +515,9 @@ export function InterviewPanel() {
                   ...(input.trim() ? [`**Unsent draft** — ${input.trim()}`] : []),
                 ].join("\n\n"))}><Download className="h-4 w-4" />Export transcript</Button>
               )}
-              <Button onClick={begin}><RefreshCw className="h-4 w-4" />Start new session</Button>
-              <Button variant="outline" onClick={() => { setPhase("setup"); }}>Back to setup</Button>
+              {sessionId && <Button onClick={resume} disabled={phase === "reconnecting"}><RefreshCw className="h-4 w-4" />{phase === "reconnecting" ? "Reconnecting…" : "Reconnect to interview"}</Button>}
+              <Button variant="outline" onClick={begin} disabled={phase === "reconnecting"}>Start new session</Button>
+              <Button variant="outline" onClick={() => { setPhase("setup"); }} disabled={phase === "reconnecting"}>Back to setup</Button>
             </div>
             {turns.length > 0 && (
               <details className="mt-4 rounded-xl border p-4 text-left">
@@ -623,7 +675,7 @@ function Readiness({ icon, title, copy }: { icon: React.ReactNode; title: string
   return <div className="flex gap-3"><span className="mt-0.5 rounded-lg bg-primary/10 p-2 text-primary">{icon}</span><div><p className="text-sm font-semibold">{title}</p><p className="mt-0.5 text-sm leading-6 text-muted-foreground">{copy}</p></div></div>;
 }
 
-function ReportPanel({ report, metrics, onRestart, sessionId }: { report: any; metrics: ReturnType<typeof useMetrics.getState>["metrics"]; onRestart: () => void; sessionId: string | null }) {
+function ReportPanel({ report, turns, metrics, onRestart, sessionId }: { report: any; turns: Turn[]; metrics: ReturnType<typeof useMetrics.getState>["metrics"]; onRestart: () => void; sessionId: string | null }) {
   const scores = Object.entries(report?.scores || {}) as [string, number][];
   const presence = [
     ["Gestures", metrics.handDetectionCounter, `${metrics.handDetectionDuration.toFixed(0)}s active`],
@@ -631,9 +683,10 @@ function ReportPanel({ report, metrics, onRestart, sessionId }: { report: any; m
     ["Posture resets", metrics.badPostureDetectionCounter, `${metrics.badPostureDuration.toFixed(0)}s adjusting`],
     ["Presence score", metrics.postureScore, `gaze stability ${metrics.gazeStabilityScore}`],
   ] as const;
-  const exportData = { ...report, local_presence_metrics: metrics };
+  const exportData = { ...report, session_id: sessionId, transcript: turns, local_presence_metrics: metrics };
   return <div className="space-y-6 print-report">
-    <Card className="overflow-hidden"><CardContent className="grid gap-6 p-6 lg:grid-cols-[1.2fr_0.8fr]"><div><span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />Session complete</span><h2 className="mt-4 text-3xl font-semibold tracking-tight">Your coaching debrief</h2>{ROUND_IDS.includes(report?.round_type) && <p className="mt-2 text-sm text-muted-foreground">{ROUND_OPTIONS[report.round_type as InterviewRound].label}</p>}<p className="mt-3 max-w-2xl leading-7 text-muted-foreground">{report?.summary || "Your report has been saved to practice history."}</p>{report?.verdict && <p className="mt-4 rounded-xl border bg-secondary/30 p-4 text-sm"><span className="font-semibold">Coach verdict:</span> {report.verdict}</p>}</div><div className="flex flex-col justify-end gap-2 print-hide">{sessionId && <FeedbackStars sessionId={sessionId} />}<Button onClick={() => downloadJson("hustlrzz-coaching-report.json", exportData)}><Download className="h-4 w-4" />Export full report</Button><Button variant="outline" onClick={() => downloadMarkdown("hustlrzz-interview-report.md", buildInterviewReportMarkdown(report))}><FileText className="h-4 w-4" />Export MD</Button><Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print / PDF</Button><Button variant="outline" onClick={onRestart}><RefreshCw className="h-4 w-4" />Practice another session</Button></div></CardContent></Card>
+    {report?.activity && <Card><CardContent className="p-6"><SessionActivity activity={report.activity} savedToHistory={report.saved_to_history} /></CardContent></Card>}
+    <Card className="overflow-hidden"><CardContent className="grid gap-6 p-6 lg:grid-cols-[1.2fr_0.8fr]"><div><span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />Session complete</span><h2 className="mt-4 text-3xl font-semibold tracking-tight">Your coaching debrief</h2>{ROUND_IDS.includes(report?.round_type) && <p className="mt-2 text-sm text-muted-foreground">{ROUND_OPTIONS[report.round_type as InterviewRound].label}</p>}<p className="mt-3 max-w-2xl leading-7 text-muted-foreground">{report?.summary || "Your interview has ended."}</p>{report?.verdict && <p className="mt-4 rounded-xl border bg-secondary/30 p-4 text-sm"><span className="font-semibold">Coach verdict:</span> {report.verdict}</p>}</div><div className="flex flex-col justify-end gap-2 print-hide">{sessionId && report.saved_to_history !== false && <FeedbackStars sessionId={sessionId} />}<Button onClick={() => downloadJson("hustlrzz-coaching-report.json", exportData)}><Download className="h-4 w-4" />Export full report</Button><Button variant="outline" onClick={() => downloadMarkdown("hustlrzz-interview-report.md", buildInterviewReportMarkdown(report))}><FileText className="h-4 w-4" />Export MD</Button><Button variant="outline" onClick={() => window.print()}><Printer className="h-4 w-4" />Print / PDF</Button><Button variant="outline" onClick={onRestart}><RefreshCw className="h-4 w-4" />Practice another session</Button></div></CardContent></Card>
     {report?.hiring_manager && (
       <Card className="border-primary/20 bg-primary/[0.03]">
         <CardHeader><CardTitle className="flex items-center gap-2"><Building2 className="h-5 w-5 text-primary" />Hiring-manager view</CardTitle><p className="text-xs text-muted-foreground">How a hiring manager would read this interview.</p></CardHeader>
