@@ -26,18 +26,23 @@ vi.mock("@/hooks/useAudio", () => {
 vi.mock("@/components/interview/CameraPanel", () => ({ CameraPanel: () => null }));
 vi.mock("@/components/interview/PresenceCoach", () => ({ PresenceCoach: () => null }));
 
-it("waits for the opening question and sends one reviewed answer across multiple speech segments", async () => {
-  const sockets: InterviewSocket[] = [];
-  class InterviewSocket {
-    static OPEN = 1;
-    readyState = InterviewSocket.OPEN;
-    send = vi.fn();
-    close = vi.fn();
-    onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
-    constructor() { sockets.push(this); }
+const sockets: InterviewSocket[] = [];
+class InterviewSocket {
+  static OPEN = 1;
+  readyState = InterviewSocket.OPEN;
+  send = vi.fn();
+  close = vi.fn();
+  onopen: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  constructor() { sockets.push(this); }
+  receive(type: string, data: unknown) {
+    act(() => this.onmessage?.({ data: JSON.stringify({ type, data }) }));
   }
+}
 
+it("waits for the opening question and sends one reviewed answer across multiple speech segments", async () => {
+  sockets.length = 0;
   vi.stubGlobal("WebSocket", InterviewSocket);
   requests.mockClear();
   const view = render(<InterviewPanel />);
@@ -103,6 +108,37 @@ it("waits for the opening question and sends one reviewed answer across multiple
     fireEvent.change(screen.getByLabelText("Revised answer"), { target: { value: "I compared p95 latency and required a 10% improvement." } });
     fireEvent.click(screen.getByRole("button", { name: "Compare attempts" }));
     expect(await screen.findByText("Names the verification threshold.")).toBeVisible();
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([true, false])("reconciles a pending answer when reconnecting (accepted: %s)", async (accepted) => {
+  sockets.length = 0;
+  vi.stubGlobal("WebSocket", InterviewSocket);
+  requests.mockClear();
+  const view = render(<InterviewPanel />);
+  try {
+    const start = await screen.findByRole("button", { name: /enter interview studio/i });
+    await act(async () => { fireEvent.click(start); });
+    const [first] = sockets;
+    first.receive("question", { question: "What did you measure?" });
+    const pending = "I measured p95 latency.";
+    fireEvent.change(screen.getByRole("textbox", { name: "Interview answer" }), { target: { value: pending } });
+    fireEvent.click(screen.getByRole("button", { name: "Send answer" }));
+    act(() => first.onclose?.());
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reconnect to interview" })); });
+    expect(requests).toHaveBeenCalledWith("/interviews/session/resume", undefined);
+    const transcript = [{ from: "interviewer", text: "What did you measure?" }];
+    if (accepted) transcript.push({ from: "candidate", text: pending }, { from: "interviewer", text: "Why p95?" });
+    sockets[1].receive("resumed", { transcript, elapsed_seconds: 30 });
+
+    expect(screen.getByRole("textbox", { name: "Interview answer" })).toHaveValue(accepted ? "" : pending);
+    expect(sockets[1].send).not.toHaveBeenCalled();
+    if (accepted) expect(screen.getByText("Why p95?")).toBeVisible();
+    else expect(screen.getByRole("alert")).toHaveTextContent("Your last answer was not received");
   } finally {
     view.unmount();
     vi.unstubAllGlobals();

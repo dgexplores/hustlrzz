@@ -9,6 +9,7 @@ import { buildInterviewReportMarkdown } from "@/lib/reportMarkdown";
 import { isCompleteReport, sessionDetailMeta, sessionExportBase } from "@/lib/sessionDetail";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SessionActivity } from "@/components/interview/SessionActivity";
 import { ScoreEvidence } from "@/components/interview/ScoreEvidence";
 import { FeedbackStars } from "@/components/interview/FeedbackStars";
 import {
@@ -167,6 +168,7 @@ export function SessionDetailPanel() {
         <CardContent className="space-y-6 pt-6">
           {complete && (
             <>
+              {reportData.activity && <SessionActivity activity={reportData.activity} savedToHistory={reportData.saved_to_history} />}
               <section>
                 <h2 className="flex items-center gap-2 text-sm font-semibold">
                   <Target className="h-4 w-4 text-primary" /> Scores

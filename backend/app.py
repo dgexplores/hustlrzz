@@ -49,7 +49,7 @@ from backend.rag import service as rag
 
 log = logging.getLogger("hustlrzz")
 from backend.resume import service as resume_analyzer
-from backend.session import registry
+from backend.session import Session, registry
 from backend.workflow.preparation import run_preparation_workflow
 from backend.obs import get_logger, limiter
 
@@ -1189,7 +1189,7 @@ def _delete_auth_user(uid: str) -> None:
 
 @router.get("/knowledge/status")
 def knowledge_status(user: dict = Depends(get_user)):
-    return {"success": True, "data": {"available": rag.is_ready()}}
+    return {"success": True, "data": {"available": rag.is_ready() and dbc.check_connectivity()}}
 
 
 @router.get("/knowledge/documents")
@@ -1557,8 +1557,8 @@ def _fallback_interview_report() -> dict:
         "scores": {},
         "strengths": [],
         "improvements": ["Review the saved transcript and retry scoring from a future session."],
-        "summary": "Your interview transcript was saved, but detailed AI scoring is temporarily unavailable.",
-        "verdict": "Session captured successfully; scoring can be retried when the provider is available.",
+        "summary": "Detailed AI scoring is temporarily unavailable.",
+        "verdict": "Review your transcript and use another practice session to receive scores.",
     }
 
 
@@ -1567,7 +1567,7 @@ async def start_interview(payload: InterviewStart, user: dict = Depends(rate_lim
     try:
         workflow = await asyncio.to_thread(dbc.select_where, "workflows", {"workflow_id": payload.workflow_id}) or []
     except Exception:
-        workflow = []
+        raise HTTPException(status_code=503, detail="Prepared interviews are temporarily unavailable. Please try again shortly.")
     owned = [w for w in workflow if w.get("user_id") == user["uid"]]
     if not owned:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -1577,6 +1577,7 @@ async def start_interview(payload: InterviewStart, user: dict = Depends(rate_lim
     sess.state["ws_token"] = ws_token
     sess.state["ws_issued_at"] = time.time()
     sess.state["workflow_id"] = payload.workflow_id
+    sess.state["workflow"] = owned[0]
     sess.state["duration"] = payload.duration
     sess.state["is_audio"] = payload.is_audio
     sess.state["persona"] = payload.persona
@@ -1601,6 +1602,30 @@ async def start_interview(payload: InterviewStart, user: dict = Depends(rate_lim
     }
 
 
+@router.post("/interviews/{session_id}/resume")
+async def resume_interview(
+    session_id: str,
+    user: dict = Depends(rate_limited("interview-resume", 12, 60)),
+):
+    sess = await registry.get("hustlrzz", user["uid"], session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="This interview has expired or the server restarted. Export your transcript and start a new session.")
+    if "report" in sess.state:
+        return {"success": True, "data": {"report": sess.state["report"]}}
+    if sess.state.get("active"):
+        raise HTTPException(status_code=409, detail="The previous connection is still closing or scoring. Try reconnecting shortly.")
+    token = secrets.token_urlsafe(32)
+    sess.state.update(ws_token=token, ws_issued_at=time.time(), resume_requested=True)
+    return {
+        "success": True,
+        "data": {
+            "session_id": session_id,
+            "websocket_parameter": f"?user_id={user['uid']}",
+            "ws_token": token,
+        },
+    }
+
+
 @router.websocket("/ws/{session_id}")
 async def interview_ws(
     websocket: WebSocket,
@@ -1612,11 +1637,6 @@ async def interview_ws(
     persona: str = "maya",
 ):
     await websocket.accept()
-    sess = await registry.get("hustlrzz", user_id, session_id)
-    expected = sess.state.get("ws_token", "") if sess else ""
-    issued_at = float(sess.state.get("ws_issued_at", 0)) if sess else 0.0
-    token_fresh = issued_at and (time.time() - issued_at) <= config.WS_TOKEN_TTL_SECONDS
-
     # Handshake: first frame must be {"type": "auth", "token": ...}.
     try:
         first = await asyncio.wait_for(
@@ -1625,6 +1645,11 @@ async def interview_ws(
     except (asyncio.TimeoutError, TimeoutError, WebSocketDisconnect, Exception):
         await websocket.close(code=1008)
         return
+    sess = await registry.get("hustlrzz", user_id, session_id)
+    expected = sess.state.get("ws_token", "") if sess else ""
+    issued_at = float(sess.state.get("ws_issued_at", 0)) if sess else 0.0
+    token_fresh = issued_at and (time.time() - issued_at) <= config.WS_TOKEN_TTL_SECONDS
+
     token = str(first.get("token") or "") if isinstance(first, dict) and first.get("type") == "auth" else ""
     if (
         not sess or not token or not secrets.compare_digest(str(expected), str(token))
@@ -1637,32 +1662,37 @@ async def interview_ws(
         await websocket.close(code=1013)
         return
     sess.state["active"] = True
+    started_at = time.monotonic() - sess.state.get("elapsed_seconds", 0)
+    try:
+        await _run_interview_socket(websocket, sess, started_at)
+    finally:
+        now = time.monotonic()
+        sess.state["elapsed_seconds"] = now - started_at
+        sess.created_at = now
+        sess.state["active"] = False
+
+
+async def _run_interview_socket(websocket: WebSocket, sess: Session, started_at: float):
+    session_id = sess.id
+    user_id = sess.user_id
     # Single-use handshake token: a captured token cannot open a second socket.
     sess.state["ws_issued_at"] = 0.0
-    duration = max(5, min(60, int(duration or 15)))
+    resumed = sess.state.pop("resume_requested", False)
+    workflow_id = sess.state["workflow_id"]
+    duration = sess.state["duration"]
+    is_audio = sess.state["is_audio"]
+    persona = sess.state["persona"]
     # T11: intensity from registry state (validated at start); normalize so a
     # bad state value can never fail the persisted-row check constraint.
     intensity = str(sess.state.get("intensity") or "standard")
     if intensity not in ("easy", "standard", "hard"):
         intensity = "standard"
-    started_at = time.monotonic()
-
-    # Load prepared questions for this workflow so the interviewer has a script.
     import json
 
-    questions: list[dict] = []
-    workflow_record: dict = {}
-    try:
-        rows = await asyncio.to_thread(
-            dbc.select_where, "workflows", {"workflow_id": workflow_id, "user_id": user_id}
-        )
-        for r in rows:
-            workflow_record = r
-            if isinstance(r.get("questions"), list):
-                questions.extend(r["questions"])
-    except Exception as exc:
-        # Never kill the socket over persistence trouble, but make it visible.
-        log.warning("workflow load failed for session %s: %s", session_id, exc)
+    workflow_record = sess.state["workflow"]
+    questions = workflow_record.get("questions")
+    if not isinstance(questions, list):
+        questions = []
 
     resume_text = workflow_record.get("resume_text") or ""
     job_description = workflow_record.get("job_description") or ""
@@ -1688,16 +1718,37 @@ async def interview_ws(
             system += f"\n\n{_weak}\nPrioritize probing these weak areas with specific follow-ups."
     except Exception:
         pass
-    transcript: list[dict] = []
+    transcript: list[dict] = sess.state.setdefault("transcript", [])
+    activity = sess.state.setdefault("activity", {
+        "reconnections": 0, "knowledge_used": 0, "knowledge_no_match": 0,
+        "knowledge_unavailable": 0, "answer_errors": 0,
+    })
     end_presence: dict = {}
+    ended = False
 
     try:
         opener_text = questions[0].get("question") if round_type == "mixed" and questions else ""
         opener = {"question": opener_text or ROUNDS[round_type][0], "message": ""}
-        transcript.append({"from": "interviewer", "text": opener["question"]})
-        await websocket.send_json({"type": "question", "data": opener})
+        if not transcript:
+            transcript.append({"from": "interviewer", "text": opener["question"]})
+        if resumed:
+            activity["reconnections"] += 1
+            await websocket.send_json({"type": "resumed", "data": {
+                "transcript": transcript, "elapsed_seconds": int(time.monotonic() - started_at),
+            }})
+        else:
+            await websocket.send_json({"type": "question", "data": opener})
         while True:
-            msg = await websocket.receive_json()
+            try:
+                msg = await asyncio.wait_for(websocket.receive_json(), timeout=config.SESSION_TTL_SECONDS)
+            except TimeoutError:
+                await websocket.close(code=1000, reason="Interview idle")
+                return
+            except ValueError:
+                msg = None
+            if not isinstance(msg, dict):
+                await websocket.send_json({"type": "error", "data": {"message": "Invalid interview message."}})
+                continue
             if msg.get("type") == "message":
                 text = str(msg.get("text", "")).strip()
                 if not text:
@@ -1713,10 +1764,13 @@ async def interview_ws(
                             rag.retrieve(user_id=user_id, query=text, top_k=3), timeout=3
                         )
                         retrieval_context = rag.format_context(chunks, max_chars=3500)
+                        knowledge_result = "knowledge_used" if retrieval_context else "knowledge_no_match"
                     except Exception:
                         # A coaching session should continue if retrieval is slow
                         # or unavailable; the prepared question script remains.
-                        retrieval_context = ""
+                        knowledge_result = "knowledge_unavailable"
+                else:
+                    knowledge_result = "knowledge_unavailable"
                 try:
                     reply = await asyncio.wait_for(asyncio.to_thread(
                         interviewer_turn,
@@ -1729,11 +1783,14 @@ async def interview_ws(
                         total_questions=len(questions),
                     ), timeout=config.AI_REQUEST_TIMEOUT_SECONDS)
                 except (asyncio.TimeoutError, TimeoutError):
+                    activity["answer_errors"] += 1
                     await websocket.send_json({"type": "error", "data": {"message": "The interviewer timed out. Please try your answer again in a moment."}})
                     continue
                 except provider.ProviderError:
+                    activity["answer_errors"] += 1
                     await websocket.send_json({"type": "error", "data": {"message": "The interviewer is temporarily unavailable. Please try your answer again in a moment."}})
                     continue
+                activity[knowledge_result] += 1
                 transcript.append({"from": "candidate", "text": text})
                 spoken = reply.get("message") or reply.get("question") or ""
                 transcript.append({"from": "interviewer", "text": spoken})
@@ -1742,22 +1799,30 @@ async def interview_ws(
                 # Optional browser-derived presence snapshot rides along with
                 # the end signal so the judge can ground delivery feedback.
                 end_presence = _sanitize_presence(msg.get("presence"))
+                ended = True
                 break
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, OSError):
         pass
-    finally:
-        sess.state["active"] = False
+    if ended:
         elapsed_seconds = int(time.monotonic() - started_at)
         # Judge + persist session report.
         report = {}
+        scoring_status = "complete"
         if transcript:
             try:
                 report = await asyncio.wait_for(asyncio.to_thread(
                     judge_report, questions, transcript, resume_text, job_description, presence_metrics=end_presence, round_type=round_type
                 ), timeout=config.AI_REQUEST_TIMEOUT_SECONDS)
-            except (asyncio.TimeoutError, TimeoutError, Exception) as exc:
+            except Exception as exc:
                 log.warning("judge failed: %s", exc)
                 report = _fallback_interview_report()
+                scoring_status = "unavailable"
+        report["activity"] = {
+            **activity,
+            "answers_accepted": sum(turn["from"] == "candidate" for turn in transcript),
+            "scoring": scoring_status,
+        }
+        saved = False
         if dbc.is_ready() and transcript:
             try:
                 await asyncio.to_thread(
@@ -1768,15 +1833,20 @@ async def interview_ws(
                         "user_id": user_id,
                         "workflow_id": workflow_id,
                         "transcript": transcript,
-                        "report": report,
+                        "report": {**report, "saved_to_history": True},
                         "is_audio": is_audio,
                         "duration_seconds": elapsed_seconds,
                         "intensity": intensity,
                         "created_at": _now(),
                     }],
                 )
+                saved = True
             except Exception as exc:
                 log.warning("persist interview failed: %s", exc)
+        report["saved_to_history"] = saved
+        sess.state["report"] = report
+        sess.state.pop("workflow", None)
+        sess.state.pop("transcript", None)
         if report:
             try:
                 await websocket.send_json({"type": "report", "data": report})
@@ -1786,7 +1856,6 @@ async def interview_ws(
             await websocket.close()
         except Exception:
             pass
-        await registry.delete("hustlrzz", user_id, session_id)
         if report and rag.is_ready():
             indexed_report = {
                 **report,

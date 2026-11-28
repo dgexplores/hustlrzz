@@ -54,6 +54,23 @@ export function buildInterviewReportMarkdown(report: unknown, meta?: ReportMeta)
     lines.push("");
   }
 
+  const activity = asDict(data.activity);
+  const activityLabels = {
+    answers_accepted: "Answers recorded",
+    reconnections: "Reconnects",
+    knowledge_used: "Answers with knowledge context",
+    knowledge_no_match: "Answers with no matching source",
+    knowledge_unavailable: "Answers with retrieval unavailable",
+    answer_errors: "Answer processing errors",
+  };
+  const activityRows = Object.entries(activityLabels).flatMap(([key, label]) => {
+    const value = asNumber(activity[key]);
+    return value === null ? [] : [`- **${label}:** ${value}`];
+  });
+  if (activity.scoring === "unavailable") activityRows.push("- Detailed scoring was unavailable.");
+  if (data.saved_to_history === false) activityRows.push("- This report could not be saved to practice history.");
+  if (activityRows.length) lines.push(section("Session activity", activityRows.join("\n")), "");
+
   const verdict = asString(data.verdict);
   if (verdict) {
     lines.push(section("Verdict", verdict), "");

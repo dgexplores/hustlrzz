@@ -28,7 +28,7 @@ class SessionRegistry:
 
     def _purge_expired(self) -> None:
         cutoff = time.monotonic() - self.ttl_seconds
-        stale = [key for key, sess in self._sessions.items() if sess.created_at < cutoff]
+        stale = [key for key, sess in self._sessions.items() if sess.created_at < cutoff and not sess.state.get("active")]
         for key in stale:
             self._sessions.pop(key, None)
 
