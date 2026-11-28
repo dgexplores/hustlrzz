@@ -507,7 +507,7 @@ export function InterviewPanel() {
             <h2 className="text-xl font-semibold">The live connection dropped.</h2>
             <p className="text-sm leading-6 text-muted-foreground">Reconnect to continue the same interview. You can also export your transcript and draft before starting over.</p>
             <div className="flex flex-wrap justify-center gap-2 pt-2">
-              {(turns.length > 0 || input.trim() || submittedRef.current) && (
+              {(turns.length > 0 || input.trim()) && (
                 <Button variant="outline" onClick={() => downloadMarkdown("hustlrzz-interview-transcript.md", [
                   "# Interview transcript",
                   ...turns.map((turn) => `**${turn.role === "candidate" ? "You" : "Interviewer"}** — ${turn.text}`),
