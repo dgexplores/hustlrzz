@@ -1,5 +1,20 @@
 <h1 align="center">Hustlrzz</h1>
 
+## Rehearse a stronger answer.
+
+[**Try the interactive demo**](https://dgexplores.github.io/hustlrzz/) · [**Watch the captioned walkthrough**](https://dgexplores.github.io/hustlrzz/demo.mp4) · [Demo source](interviewer-demo/)
+
+A candidate can describe an incident but leaves out their own contribution. The rehearsal loop helps the candidate spot missing details and try again.
+
+**Try it.** Review the short outage answer, then select **Try stronger example** and review again. The revision identifies the rollback and the eight-minute recovery time. Switch roles to practise another question.
+
+**What the result means.** The no-login exercise checks three writing cues with local keyword rules. It never uploads the answer. The full project contains the separate voice, résumé retrieval and model-assisted feedback flows described below.
+
+[![Hustlrzz sample workflow](interviewer-demo/preview.png)](https://dgexplores.github.io/hustlrzz/demo.mp4)
+
+---
+
+
 <p align="center"><strong>Real-time AI mock interviews for the role you’re applying to.</strong></p>
 
 <p align="center">
