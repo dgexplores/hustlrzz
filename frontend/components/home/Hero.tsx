@@ -114,7 +114,7 @@ export function Hero() {
             Start preparing
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </HeroAction>
-          <HeroAction href="/interview" primary={false}>
+          <HeroAction href="/sample/index.html" primary={false}>
             <Play className="h-4 w-4" aria-hidden="true" />
             Try a sample
           </HeroAction>
@@ -159,3 +159,4 @@ export function Hero() {
     </section>
   );
 }
+

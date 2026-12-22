@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hustlrzz | Practice studio</title>
+<meta name="description" content="Try a private, account-free technical interview practice session.">
+<link rel="stylesheet" href="./studio.css">
+<script type="module" src="./studio.mjs"></script>
+</head>
+<body>
+<header class="top"><a class="wordmark" href="/">HUSTLRZZ<span>.</span></a><a href="/prepare">Full AI workspace <span aria-hidden="true">↗</span></a></header>
+<main>
+<section class="intro"><p class="eyebrow">PRACTICE STUDIO</p><h1>Rehearse an AI developer interview.</h1><p>Try three realistic technical questions, compare your answer with an explicit checklist, and practise a stronger response.</p><div class="notice"><strong>Account-free practice.</strong> Fixed questions and transparent keyword checks, not an AI-generated assessment. Your answers stay in this page and are cleared when you reload.</div></section>
+<div class="workspace">
+<aside class="sidebar"><h2>Interview plan</h2><p class="muted">Role: Generative AI Developer</p><ol id="steps"></ol><p class="muted">The full workspace supports personalized prompts, adaptive follow-ups, voice and saved reports after sign-in.</p></aside>
+<section class="panel" aria-labelledby="question"><div class="panel-top"><span id="position"></span><span id="completed"></span></div><div class="track"><div id="progress"></div></div><h2 id="question"></h2><p id="context" class="muted"></p>
+<form id="answerForm"><label for="answer">Your answer</label><textarea id="answer" rows="7" maxlength="3000" required placeholder="Explain how you would approach the problem. Include a concrete example or validation step."></textarea><div class="actions"><button type="button" class="secondary" id="sample">Use fictional answer</button><button type="submit" id="review">Review answer</button></div><p class="counter" id="counter"></p><p role="alert" id="error"></p></form>
+<div id="feedback" class="feedback" hidden aria-live="polite"><div class="feedback-top"><div><p class="eyebrow">CHECKLIST COVERAGE</p><h3 id="result"></h3></div><div id="score" class="score"></div></div><p id="comparison"></p><ul id="criteria"></ul><div class="actions"><button type="button" class="secondary" id="retry">Refine answer</button><button type="button" id="next">Next question</button></div></div>
+<div id="summary" hidden aria-live="polite"><h2>Practice complete</h2><p>Your latest checklist coverage for each question:</p><ul id="reports"></ul><p class="muted">Coverage is not correctness, hiring suitability, or a prediction of interview performance. Review your reasoning with a mentor.</p><button type="button" id="restart">Start again</button></div>
+</section>
+</div>
+</main>
+<footer>Hustlrzz · Interview practice, not a hiring assessment.</footer>
+</body>
+</html>

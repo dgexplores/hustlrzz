@@ -38,6 +38,8 @@ jobs:
       - name: Install dependencies
         working-directory: frontend
         run: npm ci
+      - name: Public practice rubric tests
+        run: node --test scripts/test_sample.mjs
       - name: Lint
         working-directory: frontend
         run: npm run lint
@@ -50,3 +52,4 @@ jobs:
       - name: Production build
         working-directory: frontend
         run: npm run build
+
