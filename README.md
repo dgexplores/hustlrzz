@@ -6,9 +6,9 @@
 
 A candidate can describe an incident but leaves out their own contribution. The rehearsal loop helps the candidate spot missing details and try again.
 
-**Try it.** Review the short outage answer, then select **Try stronger example** and review again. The revision identifies the rollback and the eight-minute recovery time. Switch roles to practise another question.
+**Try it.** Submit the short outage answer. LangGraph asks about your personal contribution. Select **Try stronger example** and review again. The revision identifies the rollback and the eight-minute recovery time. Switch roles to practise another question.
 
-**What the result means.** The no-login exercise checks three writing cues with local keyword rules. It never uploads the answer. The full project contains the separate voice, résumé retrieval and model-assisted feedback flows described below.
+**What the result means.** A three-turn LangGraph interview uses local keyword rules to choose a question about context, action, impact or deeper reasoning. Change role to restart. Run `npm ci && npm test` in `interviewer-demo` to test both roles. It never uploads the answer. The full project contains the separate voice, résumé retrieval and model-assisted feedback flows described below.
 
 [![Hustlrzz sample workflow](interviewer-demo/preview.png)](https://dgexplores.github.io/hustlrzz/demo.mp4)
 
