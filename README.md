@@ -1,14 +1,16 @@
 <h1 align="center">Hustlrzz</h1>
 
-## Rehearse a stronger answer.
+## Get a follow-up about your own answer
 
-[**Try the interactive demo**](https://dgexplores.github.io/hustlrzz/) · [**Watch a 3-turn interview · 36 seconds**](https://dgexplores.github.io/hustlrzz/demo.mp4) · [Demo source](interviewer-demo/)
+[**Start a live AI interview**](https://dgexplores.github.io/hustlrzz/) · [Watch the 36-second rule-based exercise](https://dgexplores.github.io/hustlrzz/demo.mp4) · [Source](interviewer-demo/)
 
-A candidate says the team fixed an outage. Watch the interviewer ask who rolled back the release, then how long recovery took. The final transcript shows how the candidate turned a vague answer into a specific account of an eight-minute recovery.
+Choose **Software engineer** or **Product manager**, type a short answer in English and select **Get AI feedback**. Try describing a slow checkout you fixed. Qwen reads your answer, suggests a specific improvement and asks a follow-up. Answer twice more, then open **Review this round** to revisit the conversation.
 
-**Try it.** Submit the short outage answer. LangGraph asks about your personal contribution. Select **Try stronger example** and review again. The revision identifies the rollback and the eight-minute recovery time. Switch roles to practise another question.
+**Live AI** runs Qwen2.5-0.5B-Instruct (int8) in a browser worker via Transformers.js and WebAssembly. First use downloads about 512 MB of model weights plus runtime files from Hugging Face and jsDelivr. Use a recent desktop browser on Wi-Fi and allow a few minutes. Browser caches may be cleared. No account, API key or backend inference service is needed. The app keeps answers in tab memory. Avoid confidential details. This small model can misunderstand answers and invent details. Treat feedback as practice advice.
 
-**What the result means.** A three-turn LangGraph interview uses local keyword rules to choose a question about context, action, impact or deeper reasoning. Change role to restart. Run `npm ci && npm test` in `interviewer-demo` to test both roles. It never uploads the answer. The full project contains the separate voice, résumé retrieval and model-assisted feedback flows described below.
+**Quick practice** uses LangGraph and keyword checks instead. Select it for a low-bandwidth device or if the AI download fails. Switching modes or roles resets the round. AI errors never silently switch you to rule-based feedback. The video shows this lighter mode. The separate full application supports résumé retrieval and voice interviews.
+
+To rebuild from `interviewer-demo`, use Node 24 and run `npm ci && npm test && npx esbuild main.js --bundle --platform=browser --minify --outfile=app.js`. Serve the folder on localhost or HTTPS. Keep `coach.js` next to the bundle.
 
 [![Hustlrzz sample workflow](interviewer-demo/preview.png)](https://dgexplores.github.io/hustlrzz/demo.mp4)
 

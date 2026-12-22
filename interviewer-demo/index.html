@@ -10,17 +10,17 @@
 <body style="--brand:#523b94">
 <header><strong>Hustlrzz</strong><nav><a href="demo.mp4">Watch demo</a><a href="https://github.com/dgexplores/hustlrzz">Source ↗</a></nav></header>
 <main>
-<small>Interview practice / Interactive example</small>
+<small>Interview practice · 3 turns</small>
 <h1>Rehearse a stronger answer.</h1>
-<p>Answer up to three questions. Each follow-up depends on what you have already explained.</p>
+<p>Write your own answer and get a follow-up based on what you said. No sign-in or API key.</p>
 <section>
-<article><h2>Behavioral round</h2><label>Target role<select id="role"><option>Software engineer</option><option>Product manager</option></select></label>
-<p id="question">Describe a production incident you helped resolve.</p><label>Your answer<textarea id="answer" rows="4">We had an outage and fixed it.</textarea></label>
-<button id="go">Submit answer</button> <button class="alt" id="sample">Try stronger example</button><p>LangGraph · 3 turns · Local keyword checks · No uploads or AI grading in this exercise.</p><details><summary>Review answers</summary><p id="history" style="white-space:pre-line"></p></details></article>
+<article><h2>Behavioral round</h2><label>Coach<select id="mode"><option value="ai">Live AI · Qwen 2.5</option><option value="quick">Quick practice · rules only</option></select></label><p id="note"></p><label>Target role<select id="role"><option>Software engineer</option><option>Product manager</option></select></label>
+<p id="question">Describe a production incident you helped resolve.</p><label>Your answer<textarea id="answer" rows="4" maxlength="900" placeholder="Describe what happened, your decision and the result…"></textarea></label>
+<button id="go">Get AI feedback</button> <button class="alt" id="sample">Load example</button><button class="alt" id="reset">Restart</button><button id="stop" hidden>Cancel</button><p id="status" role="status"></p><details><summary>Review this round</summary><p id="history" style="white-space:pre-line"></p></details></article>
 <aside aria-live="polite">
 <small>Practice feedback</small>
 <h2 id="result">Ready to practise</h2>
-<p id="why">Review the sample answer or write your own.</p>
+<p id="why">Write a short answer in English or load an example.</p>
 <p id="next">A useful answer gives context, describes your own action and shows the outcome.</p>
 </aside>
 </section>
