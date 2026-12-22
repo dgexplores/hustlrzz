@@ -2,9 +2,9 @@
 
 ## Rehearse a stronger answer.
 
-[**Try the interactive demo**](https://dgexplores.github.io/hustlrzz/) · [**Watch the captioned walkthrough**](https://dgexplores.github.io/hustlrzz/demo.mp4) · [Demo source](interviewer-demo/)
+[**Try the interactive demo**](https://dgexplores.github.io/hustlrzz/) · [**Watch a 3-turn interview · 36 seconds**](https://dgexplores.github.io/hustlrzz/demo.mp4) · [Demo source](interviewer-demo/)
 
-A candidate can describe an incident but leaves out their own contribution. The rehearsal loop helps the candidate spot missing details and try again.
+A candidate says the team fixed an outage. Watch the interviewer ask who rolled back the release, then how long recovery took. The final transcript shows how the candidate turned a vague answer into a specific account of an eight-minute recovery.
 
 **Try it.** Submit the short outage answer. LangGraph asks about your personal contribution. Select **Try stronger example** and review again. The revision identifies the rollback and the eight-minute recovery time. Switch roles to practise another question.
 
