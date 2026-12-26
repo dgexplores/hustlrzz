@@ -43,6 +43,10 @@ To rebuild from `interviewer-demo`, use Node 24 and run `npm ci && npm test && n
   <br /><sub>Development preview with a sample role and transcript.</sub>
 </p>
 
+## Try without signing in
+
+[Open the account-free practice studio](https://hustlrzz.vercel.app/sample/index.html). It uses fictional GenAI interview questions and a transparent topic-coverage checklist. It runs entirely in the browser, makes no provider call, and does not assess hiring suitability. Try an answer, view the detected and missing topics, refine it and compare attempts. The authenticated workspace below uses the actual AI and account features, and requires a healthy API and database.
+
 ## Try a session
 
 | Step | What you do |
